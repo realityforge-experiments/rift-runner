@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { gapAt } from './track.js';
 
 const ink = '#273143';
 const steel = '#697387';
@@ -553,7 +554,9 @@ export function createScenery(scene, track) {
   sectorGate((track.length * 2) / 3, 1);
   const supportCount = Math.min(150, Math.ceil(track.length / 34));
   for (let i = 0; i < supportCount; i++) {
-    at((track.length * i) / supportCount);
+    const d = track.length * i / supportCount;
+    if (gapAt(d)) continue;
+    at(d);
     box(0, -1.36, 0, 21.35, 0.71, 0.86, ink);
     for (const s of [-1, 1]) {
       prism(
@@ -578,13 +581,14 @@ export function createScenery(scene, track) {
   const markers = Math.min(54, Math.floor(track.length / 42));
   for (let i = 0; i < markers; i++) {
     const d = ((i + 0.51) * track.length) / markers;
+    if (gapAt(d)) continue;
     pylon(d, i % 2 ? 1 : -1, i % 4 === 0);
   }
   const turns = Math.min(18, Math.floor(track.length / 125));
   let placed = 0;
   for (let i = 0; i < turns; i++) {
     const d = (track.length * (i + 0.54)) / turns;
-    if (Math.abs(d - 60) < 45) continue;
+    if (Math.abs(d - 60) < 45 || gapAt(d)) continue;
     const f = track.frame(d);
     const bend = track.frame((d + 52) % track.length).tangent.dot(f.right);
     if (Math.abs(bend) > 0.23) {

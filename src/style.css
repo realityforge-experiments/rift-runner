@@ -660,6 +660,32 @@ kbd {
   width: 100%;
   color: var(--cyan);
 }
+#landmark {
+  margin-top: 4px;
+  text-align: right;
+  text-transform: uppercase;
+  color: #e0b5ff;
+}
+#landmark.halo {
+  color: #ffcc79;
+}
+#landmark strong,
+#landmark span {
+  display: block;
+  text-shadow: 0 2px 5px #181222;
+}
+#landmark strong {
+  font:
+    italic 800 clamp(15px, 1.6vw, 22px) / 1 Condensed,
+    sans-serif;
+}
+#landmark span {
+  margin-top: 3px;
+  font:
+    700 10px/1.2 Barlow,
+    sans-serif;
+  letter-spacing: 0.08em;
+}
 #technique.ready {
   color: var(--lime);
 }

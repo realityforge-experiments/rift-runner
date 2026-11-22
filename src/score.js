@@ -62,12 +62,16 @@ export class RaceScore {
     this.tempo = 139;
     this.lastRank = null;
     this.home = 0;
+    this.air = 0;
+    this.inversion = 0;
     this.wantedSection = 0;
   }
 
   follow(race, length, dt) {
     const player = race.player;
     const rank = race.ranking.indexOf(player) + 1;
+    this.air = player.gap ? Math.sin(Math.PI * player.air) : 0;
+    this.inversion = Math.max(0, -player.frame.up.y);
     const progress = Math.min(1, player.s / (3 * length + 58));
     let traffic = 0,
       behind = 0;
@@ -125,9 +129,9 @@ export class RaceScore {
 
     // A four-on-the-floor launch gives way to a broken kick on the pursuit lap.
     const kicks = part === 1 ? [0, 3, 7, 10] : [0, 4, 8, 12];
-    if (kicks.includes(beat) && !(quietBar && beat >= 12)) s.drum('kick', at, 0.8);
+    if (kicks.includes(beat) && !(quietBar && beat >= 12)) s.drum('kick', at, 0.8 - 0.64 * this.air);
     if ((beat === 4 || beat === 12) && !(quietBar && beat === 12))
-      s.drum('snare', at, 0.68 + 0.13 * heat);
+      s.drum('snare', at, (0.68 + 0.13 * heat) * (1 - 0.42 * this.air));
     if (heat > 0.43 && (beat === 3 || (phrase % 2 && beat === 10))) s.drum('snare', time, 0.16);
     if (heat > 0.76 && beat === 14 && phrase % 2 === 0) s.drum('kick', at, 0.5);
     if (beat % 2 === 0 || heat > 0.69) {
@@ -188,6 +192,13 @@ export class RaceScore {
       s.note('lead', pitch, time, step * length * 0.91, 1, -0.12, heat);
       if (part === 2 && (this.home > 0.35 || length > 3))
         s.note('harmony', pitch - 12, time + 0.012, step * length, 1, 0.35, heat);
+    }
+
+    // Thin the backbeat over open sky. An octave pair sounds over the inverted crown.
+    if (this.inversion > 0.28 && beat % 4 === 0) {
+      const pitch = chord[1 + (beat / 4 + phrase) % 4];
+      s.note('harmony', pitch + 12, time, step * 3.4, 0.85 * this.inversion, -0.52, heat);
+      s.note('arp', pitch + 24, time + step * 0.5, step * 1.6, 0.68 * this.inversion, 0.52, heat);
     }
 
     // The opposing stereo ostinato cuts in when rivals run close.

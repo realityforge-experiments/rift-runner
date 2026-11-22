@@ -1,6 +1,6 @@
 import './style.css';
 import * as T from 'three';
-import { track, wrap } from './track.js';
+import { track, wrap, jumps, loop, courseDistance } from './track.js';
 import { Race, types, formatTime, APEX_CHARGE } from './race.js';
 import { makeRenderer, makeWorld } from './world.js';
 import { Visuals } from './visuals.js';
@@ -151,6 +151,26 @@ function run() {
         sound.effect('strike');
       }
       if (e.r !== me && !(e.type === 'ram' && e.other === me)) continue;
+      if (e.type === 'takeoff') sound.effect('lift');
+      if (e.type === 'ring') sound.effect('ring');
+      if (e.type === 'inversion') reward('POLARITY SURGE', 'ring');
+      if (e.type === 'landing') {
+        const stacked = e.cleanRoll && e.r.ring;
+        visual.kick = e.shortRoll ? 0.55 : stacked ? 0.32 : 0.19;
+        sound.effect('touchdown');
+        if (e.shortRoll) reward('ROUGH LANDING', 'rail');
+        else if (stacked || e.cleanRoll || e.r.ring) {
+          reward(
+            stacked
+              ? 'RING + ROLL BOOST'
+              : e.cleanRoll
+                ? 'BARREL ROLL BOOST'
+                : 'RING BOOST',
+            'perfect',
+          );
+          visual.burst(me, false);
+        }
+      }
       if (e.type === 'pickup') {
         const word = {
           weapon: 'WEAPON CHARGED',
@@ -247,6 +267,20 @@ function run() {
     '" fill="#14122255" stroke="#151324" stroke-width="5.5"/><path d="' +
     mapD +
     '" fill="none" stroke="#e9e4ef" stroke-width="1.8"/>' +
+    [...jumps.map((j) => [j.start, '#d090ff']), [loop.crown, '#ffc86e']]
+      .map(([s, tint]) => {
+        const [x, y] = mapPoint(track.frame(s).p);
+        return (
+          '<circle cx="' +
+          x +
+          '" cy="' +
+          y +
+          '" r="2.0" fill="' +
+          tint +
+          '" stroke="#21192b" stroke-width=".7"/>'
+        );
+      })
+      .join('') +
     race.racers
       .map(
         (r) =>
@@ -264,7 +298,15 @@ function run() {
     let label = '',
       fill = 0,
       ready = false;
-    if (time < rewardUntil) {
+    if (p.gap) {
+      label = p.rollDirection
+        ? p.roll >= 1
+          ? 'ROLL COMPLETE'
+          : 'BARREL ROLL'
+        : 'DRIFT + STEER TO ROLL';
+      fill = p.rollDirection ? p.roll : p.air;
+      ready = p.roll >= 1;
+    } else if (time < rewardUntil) {
       label = rewardName;
       fill = 1;
       ready = true;
@@ -302,6 +344,32 @@ function run() {
     $('shield-value').textContent = Math.round(p.hp) + '%';
     $('shield-bar').style.transform = 'scaleX(' + p.hp / 100 + ')';
     updateTechnique(p);
+    const local = wrap(p.s, track.length);
+    const approaching =
+      p.gap ||
+      jumps.find((j) => {
+        const d = courseDistance(j.start, p.s);
+        return d > 0 && d < 112 && p.s + d < 58 + 3 * track.length;
+      });
+    const halo = local > loop.start - 95 && local < loop.end;
+    const landmark = $('landmark');
+    landmark.hidden = state !== 'race' || (!approaching && !halo);
+    if (!landmark.hidden) {
+      const title = approaching?.name || loop.name;
+      const side = approaching?.lane < 0 ? 'LEFT' : 'RIGHT';
+      const instruction = approaching
+        ? p.gap
+          ? p.ring
+            ? 'RING CLEARED'
+            : 'AIRBORNE'
+          : side + ' RING'
+        : local < loop.crown
+          ? 'GOLD LANE · RIGHT'
+          : 'INVERSION EXIT';
+      $('landmark-title').textContent = title;
+      $('landmark-line').textContent = instruction;
+      landmark.classList.toggle('halo', !approaching);
+    }
     const incoming = race.shots.find((shot) => shot.to === p && shot.life > 0);
     const evaded = !incoming && time < evadedUntil;
     $('threat').hidden = (!incoming && !evaded) || state !== 'race';
@@ -377,7 +445,7 @@ function run() {
         '<h2 id="panel-title">Flight controls</h2><p>Thrust is automatic. Drift into a bend. When RELEASE DRIFT lights up, let go for an apex boost. Tuck behind a rival until the slipstream fills, then boost to slingshot past.</p>' +
         [
           ['Steer', 'A / D or ← / →'],
-          ['Drift', 'Shift + steer'],
+          ['Drift / airborne roll', 'Shift + steer'],
           ['Boost', 'Space'],
           ['Fire arc missile', 'F'],
           ['Brake', 'S or ↓'],
@@ -392,7 +460,7 @@ function run() {
               '</kbd></div>',
           )
           .join('') +
-        '<p>Blue chevrons boost. Green pickups shield. Pink pickups arm a missile, or a close-range pulse with no target ahead. A sharp drift can break an incoming missile lock.</p><button id="back-btn" class="primary">BACK TO CIRCUIT</button>';
+        '<p>Line up with the violet ring before a gap. Once airborne, tap drift while steering to roll. Finish the rotation before touchdown for boost. At the top of the Halo Engine, cross the gold lane for a surge.</p><p>Blue chevrons boost. Green pickups shield. Pink pickups arm a missile, or a close-range pulse with no target ahead. A sharp drift can break an incoming missile lock.</p><button id="back-btn" class="primary">BACK TO CIRCUIT</button>';
       $('back-btn').onclick = () => close();
     } else if (type === 'pause') {
       c.innerHTML =
@@ -442,9 +510,9 @@ function run() {
       };
     } else if (type === 'finish') {
       const rank = race.ranking.indexOf(race.player) + 1,
-        record = Number(read('record', 0)),
+        record = Number(read('record:inversion', 0)),
         best = record ? Math.min(record, race.elapsed) : race.elapsed;
-      save('record', best);
+      save('record:inversion', best);
       c.innerHTML =
         '<h2 id="panel-title">' +
         (rank === 1 ? 'Victory' : 'Race complete') +
@@ -469,6 +537,11 @@ function run() {
         race.maneuvers.apex +
         ' / ' +
         race.maneuvers.slingshot +
+        '</b></div>' +
+        '<div class="result-row"><span>Rings threaded / rolls landed</span><b>' +
+        race.maneuvers.rings +
+        ' / ' +
+        race.maneuvers.rolls +
         '</b></div>' +
         '<button class="primary" id="again">RACE AGAIN</button><button class="menu-btn" id="change-finish">Change craft</button>';
       $('again').onclick = () => {

@@ -283,6 +283,15 @@ function liveryAtlas(kind) {
   return tex;
 }
 
+// When a following pilot flies through the chase camera, dissolve nearby hull
+// fragments before they can cover the racing line. Farther bodywork stays solid.
+export const cameraCoverage = 'smoothstep(2.9, 6.6, 1. / gl_FragCoord.w)';
+const nearCameraHull = `
+  if (gl_FragCoord.w > 1. / 6.6) {
+    float threshold = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(.06711056,.00583715))));
+    if (${cameraCoverage} <= threshold) discard;
+  }`;
+
 function paintFor(kind) {
   if (paints.has(kind)) return paints.get(kind);
   const paint = new THREE.MeshStandardMaterial({
@@ -308,6 +317,10 @@ function paintFor(kind) {
         hullPos=rest; hullN=normal; surfaceFinish=finish;`,
       );
     shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <clipping_planes_fragment>',
+        nearCameraHull + '\n#include <clipping_planes_fragment>',
+      )
       .replace(
         '#include <common>',
         `#include <common>
@@ -354,6 +367,12 @@ const lights = new THREE.MeshBasicMaterial({
   vertexColors: true,
   toneMapped: false,
 });
+lights.onBeforeCompile = (shader) => {
+  shader.fragmentShader = shader.fragmentShader.replace(
+    '#include <clipping_planes_fragment>',
+    nearCameraHull + '\n#include <clipping_planes_fragment>',
+  );
+};
 const colors = new Map();
 function rgb(color) {
   if (!colors.has(color)) colors.set(color, new THREE.Color(color));
@@ -1054,7 +1073,7 @@ function exhaustPlumes(nozzles, tint) {
         float fade=pow(max(0.,1.-vUv.x),1.25);
         float ripple=.73+.27*sin(vUv.x*28.-uTime*44.+vUv.y*6.283);
         vec3 color=mix(uTint,vec3(.79,.99,1.),vLayer*.78);
-        gl_FragColor=vec4(color,fade*ripple*(.055+smoothstep(.54,1.9,uThrust)*.52)*(.54+vLayer*.74));
+        gl_FragColor=vec4(color,${cameraCoverage}*fade*ripple*(.055+smoothstep(.54,1.9,uThrust)*.52)*(.54+vLayer*.74));
         #include <colorspace_fragment>
       }`,
     transparent: true,
@@ -1107,7 +1126,7 @@ function jetHalos(nozzles, tint) {
       varying vec2 vUv; uniform vec3 uTint;
       void main(){
         float radial=max(0.,1.-length(vUv));
-        gl_FragColor=vec4(uTint,pow(radial,2.6)*.27);
+        gl_FragColor=vec4(uTint,${cameraCoverage}*pow(radial,2.6)*.27);
         #include <colorspace_fragment>
       }`,
     transparent: true,
@@ -1135,7 +1154,7 @@ function shieldBubble(kind) {
       void main(){
         float rim=pow(1.-abs(dot(normalize(vNormal),normalize(vEye))),2.3);
         float wave=pow(max(0.,sin(vUv.y*36.-uTime*6.)),14.);
-        gl_FragColor=vec4(.18,.85,1.,uPower*(.41*rim+.09*wave));
+        gl_FragColor=vec4(.18,.85,1.,${cameraCoverage}*uPower*(.41*rim+.09*wave));
         #include <colorspace_fragment>
       }`,
     transparent: true,

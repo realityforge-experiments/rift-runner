@@ -1,4 +1,14 @@
-import { track, courseDistance, newFrame, pickupSites } from './track.js';
+import {
+  track,
+  courseDistance,
+  newFrame,
+  pickupSites,
+  jumps,
+  loop,
+  gapAt,
+  flightHeight,
+  wrap,
+} from './track.js';
 export const types = {
   interceptor: {
     name: 'Vex Interceptor',
@@ -72,6 +82,16 @@ function driver(id, kind) {
     apexReady: false,
     scraped: false,
     launch: 0,
+    gap: null,
+    air: 0,
+    altitude: 0,
+    lift: 1,
+    roll: 0,
+    rollDirection: 0,
+    rollHeld: false,
+    rollTap: null,
+    ring: false,
+    landing: 0,
     energy: 75,
     hp: 100,
     ammo: 1,
@@ -118,7 +138,7 @@ export class Race {
     this.boostHeld = false;
     this.wake = { source: null, charge: 0, hold: 0 };
     this.spentBend = 0;
-    this.maneuvers = { apex: 0, slingshot: 0, evade: 0 };
+    this.maneuvers = { apex: 0, slingshot: 0, evade: 0, rings: 0, rolls: 0 };
     this.pickups = pickupSites.map((site) => ({ ...site, dead: 0 }));
     this.racers.forEach((r) => track.frame(r.s, r.frame));
     this.ranking = [...this.racers];
@@ -133,9 +153,9 @@ export class Race {
       wake = this.wake;
     let nearest = 34,
       source = null;
-    if (p.v > 32 && p.burn <= 0 && !input.brake && p.slow <= 0) {
+    if (!p.gap && p.v > 32 && p.burn <= 0 && !input.brake && p.slow <= 0) {
       for (const rival of this.racers) {
-        if (rival === p || rival.finish) continue;
+        if (rival === p || rival.finish || rival.gap) continue;
         const gap = courseDistance(rival.s, p.s);
         if (
           gap > 4.5 &&
@@ -195,6 +215,83 @@ export class Race {
     p.slip = p.cornerTime = 0;
     p.apexReady = p.scraped = false;
   }
+  updateFlight(r, previousS, rollInput, steering, dt) {
+    const local = wrap(r.s, track.length);
+    const previous = local - (r.s - previousS);
+    const gap = gapAt(r.s);
+    const player = r === this.player;
+    if (rollInput && !r.rollHeld)
+      r.rollTap = {
+        until: this.elapsed + 0.15,
+        direction: Math.sign(steering),
+      };
+    if (r.rollTap && r.rollTap.until < this.elapsed) r.rollTap = null;
+    if (gap && !r.gap) {
+      r.lift = clamp(0.48 + (r.v - 40) * 0.016, 0.48, 1.08);
+      r.ring = false;
+      r.rollDirection = r.roll = 0;
+      r.slip = r.cornerTime = 0;
+      r.apexReady = false;
+      if (player) this.emit('takeoff', { r });
+    }
+    if (gap) {
+      r.air = (local - gap.start) / (gap.end - gap.start);
+      r.altitude = flightHeight(gap, r.air) * r.lift;
+      if (!r.rollDirection && r.rollTap) {
+        r.rollDirection = r.rollTap.direction;
+        r.rollTap = null;
+      }
+      if (r.rollDirection) {
+        const duration =
+          r.kind === 'tank' ? 0.62 : r.kind === 'speeder' ? 0.46 : 0.54;
+        r.roll = Math.min(1, r.roll + dt / duration);
+      }
+      const gate = (gap.start + gap.end) * 0.5;
+      if (
+        previous < gate &&
+        local >= gate &&
+        Math.hypot(r.x - gap.lane, r.altitude - gap.height) <= 3.4
+      ) {
+        r.ring = true;
+        r.energy = Math.min(100, r.energy + 15);
+        if (player) {
+          this.maneuvers.rings++;
+          this.emit('ring', { r });
+        }
+      }
+    } else if (r.gap) {
+      const cleanRoll = r.roll >= 1;
+      const shortRoll = r.rollDirection && !cleanRoll;
+      r.air = r.altitude = 0;
+      r.landing = 1;
+      if (shortRoll) {
+        r.v *= 0.82;
+        r.hp = Math.max(5, r.hp - 6 / types[r.kind].armor);
+      } else if (cleanRoll || r.ring) {
+        const stacked = cleanRoll && r.ring;
+        r.burn = Math.max(r.burn, stacked ? 1.65 : cleanRoll ? 1.05 : 0.6);
+        if (cleanRoll) r.energy = Math.min(100, r.energy + 8);
+      }
+      if (player) {
+        if (cleanRoll) this.maneuvers.rolls++;
+        this.emit('landing', { r, cleanRoll, shortRoll });
+      }
+    } else {
+      // Let a late roll settle onto the nearest level attitude after touchdown.
+      r.roll = damp(r.roll, r.roll > 0.5 ? 1 : 0, 8.5, dt);
+    }
+    r.rollHeld = rollInput;
+    r.gap = gap;
+    if (
+      previous < loop.crown &&
+      local >= loop.crown &&
+      Math.abs(r.x - loop.lane) <= 2.65
+    ) {
+      r.energy = Math.min(100, r.energy + 17);
+      r.burn = Math.max(r.burn, 1.15);
+      if (player) this.emit('inversion', { r });
+    }
+  }
   target(r) {
     let nearest,
       range = 122,
@@ -223,6 +320,7 @@ export class Race {
         life: 1.65,
         v: r.v + 150,
         power,
+        altitude: r.altitude,
         acquiring: target === this.player ? 0.82 : 0,
       });
       this.emit('fire', { r });
@@ -232,7 +330,11 @@ export class Race {
         (a) =>
           a !== r &&
           !a.finish &&
-          Math.hypot(courseDistance(a.s, r.s), a.x - r.x) < 27,
+          Math.hypot(
+            courseDistance(a.s, r.s),
+            a.x - r.x,
+            a.altitude - r.altitude,
+          ) < 27,
       );
       if (r !== this.player && !nearby.length) return false;
       for (const other of nearby) {
@@ -289,12 +391,15 @@ export class Race {
         brake = false,
         drifting = false,
         boost = false;
-      let desiredSpeed = type.speed;
+      let desiredSpeed = type.speed,
+        rollInput = false;
       if (isPlayer) {
         this.locked = this.target(r);
         steering = clamp(input.steer, -1, 1);
         brake = input.brake;
-        drifting = input.drift && Math.abs(steering) > 0.12 && r.v > 24;
+        rollInput = input.drift && Math.abs(steering) > 0.25;
+        drifting =
+          !r.gap && input.drift && Math.abs(steering) > 0.12 && r.v > 24;
         if (!input.boost) this.boostLatch = false;
         if (input.boost && r.launch <= 0 && r.energy > 4 && !this.boostLatch) {
           boost = true;
@@ -305,7 +410,7 @@ export class Race {
           100,
           r.energy + dt * (drifting ? 9 : boost ? 0 : 2.4),
         );
-        this.updateDrift(dt, drifting, steering);
+        if (!r.gap) this.updateDrift(dt, drifting, steering);
         if (input.fire) this.fire(r);
       } else {
         r.decision -= dt;
@@ -336,12 +441,28 @@ export class Race {
           }
           r.decision = 0.45 + (r.id % 4) * 0.12;
         }
+        const jump =
+          r.gap ||
+          jumps.find((j) => {
+            const d = courseDistance(j.start, r.s);
+            return d > 0 && d < 74;
+          });
+        const crown = courseDistance(loop.crown, r.s);
+        if (jump && r.id % 4 !== 1)
+          r.targetLane = jump.lane + Math.sin(r.id * 3 + r.lap) * 1.5;
+        else if (crown > 0 && crown < 63 && r.id % 3 === 0)
+          r.targetLane = loop.lane;
         steering = clamp(
           (r.targetLane - r.x) * 0.3 + fr.bend * r.v * r.v * 0.0027,
           -0.96,
           0.96,
         );
-        drifting = Math.abs(fr.bend) > 0.012 && Math.abs(steering) > 0.28;
+        rollInput =
+          !!r.gap &&
+          r.air > 0.08 + (r.id % 3) * 0.075 &&
+          (r.id + r.lap) % 3 !== 0;
+        drifting =
+          !r.gap && Math.abs(fr.bend) > 0.012 && Math.abs(steering) > 0.28;
         const gap = me.s - r.s;
         desiredSpeed =
           (70.5 +
@@ -378,15 +499,18 @@ export class Race {
         r.v < desiredSpeed ? (r.boost > 0.2 ? 2.15 : 1.06) : 3.2,
         dt,
       );
-      const cornerForce = fr.bend * r.v * r.v * (drifting ? 0.34 : 0.63);
-      const sideSpeed =
-        r.steer * (drifting ? 22 : 15.8) * type.grip - cornerForce * 0.14;
+      const cornerForce =
+        fr.bend * r.v * r.v * (r.gap ? 0.15 : drifting ? 0.34 : 0.63);
+      const rolling = r.roll > 0 && r.roll < 1;
+      let lateralSpeed = drifting ? 22 : 15.8;
+      if (r.gap) lateralSpeed = rolling ? 7 : 13;
+      const sideSpeed = r.steer * lateralSpeed * type.grip - cornerForce * 0.14;
       r.vx = damp(r.vx, sideSpeed, drifting ? 5.8 : 7.5, dt);
       r.x += r.vx * dt;
       const rail = type === types.tank ? 8.15 : 8.42;
       if (Math.abs(r.x) >= rail) {
         r.x = Math.sign(r.x) * rail;
-        if (r.collide <= 0 && Math.abs(r.vx) > 1.5) {
+        if (!r.gap && r.collide <= 0 && Math.abs(r.vx) > 1.5) {
           r.v *= 0.81;
           r.hp = Math.max(5, r.hp - 5 / type.armor);
           r.vx = -Math.sign(r.x) * 5.5;
@@ -401,6 +525,14 @@ export class Race {
       r.bank = damp(r.bank, -r.steer * (drifting ? 0.43 : 0.21), 6, dt);
       r.s += r.v * dt;
       track.frame(r.s, fr);
+      r.landing = Math.max(0, r.landing - dt * 3.4);
+      this.updateFlight(
+        r,
+        oldS,
+        rollInput,
+        isPlayer ? steering : Math.sign(steering) || (r.id % 2 ? 1 : -1),
+        dt,
+      );
       for (const p of this.pickups) {
         const dist = courseDistance(p.s, r.s);
         if (
@@ -452,7 +584,12 @@ export class Race {
           b = this.racers[j];
         const along = Math.abs(courseDistance(a.s, b.s)),
           across = Math.abs(a.x - b.x);
-        if (along > 4.5 || across > 3.35) continue;
+        if (
+          along > 4.5 ||
+          across > 3.35 ||
+          Math.abs(a.altitude - b.altitude) > 2.2
+        )
+          continue;
         const overlap =
           3.35 * Math.sqrt(Math.max(0, 1 - (along / 4.5) ** 2)) - across;
         if (overlap <= 0) continue;
@@ -478,6 +615,7 @@ export class Race {
         // The seeker stays on the launch rail while the pilot has time to react.
         shot.s = shot.from.s + 2.5;
         shot.x = shot.from.x;
+        shot.altitude = shot.from.altitude;
         shot.acquiring = Math.max(0, shot.acquiring - dt);
         const gap = courseDistance(shot.to.s, shot.from.s);
         if (
@@ -499,6 +637,7 @@ export class Race {
       const old = shot.s;
       shot.s += shot.v * dt;
       if (shot.to) {
+        shot.altitude = damp(shot.altitude, shot.to.altitude, 6, dt);
         shot.x = damp(
           shot.x,
           shot.to.x,
@@ -509,7 +648,8 @@ export class Race {
         if (
           gap >= -3 &&
           gap <= shot.s - old + 3 &&
-          Math.abs(shot.to.x - shot.x) < 3.4
+          Math.abs(shot.to.x - shot.x) < 3.4 &&
+          Math.abs(shot.altitude - shot.to.altitude) < 3
         ) {
           this.damage(shot.to, 31 * shot.power, shot.from);
           shot.to.v *= shot.to.protect > 0 ? 1 : 0.8;

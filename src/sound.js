@@ -272,6 +272,26 @@ export class Synth {
       case 'go':
         this.sweep(440, 1320, t, 0.36, 0.26, 'triangle');
         break;
+      case 'lift':
+        this.sweep(185, 659, t, 0.38, 0.14, 'sine', -0.45);
+        this.sweep(277, 830, t + 0.03, 0.42, 0.11, 'triangle', 0.48);
+        break;
+      case 'ring':
+        [740, 932, 1109].forEach((pitch, i) =>
+          this.sweep(
+            pitch,
+            pitch * 1.004,
+            t + i * 0.046,
+            0.27,
+            0.17,
+            'sine',
+            (i - 1) * 0.54,
+          ),
+        );
+        break;
+      case 'touchdown':
+        this.sweep(109, 36, t, 0.15, 0.38);
+        break;
       case 'incoming':
         this.sweep(1240, 870, t, 0.105, 0.34);
         this.sweep(1240, 870, t + 0.14, 0.115, 0.34);
@@ -357,7 +377,11 @@ export class Synth {
     this.motors[0].frequency.setTargetAtTime(32 + p.v * 0.33 + p.boost * 13, now, 0.064);
     this.motors[1].frequency.setTargetAtTime(39 + p.v * 0.55 + p.boost * 22, now, 0.064);
     this.engineFilter.frequency.setTargetAtTime(195 + p.v * 3.8 + p.boost * 300, now, 0.08);
-    this.engine.gain.setTargetAtTime(0.044 + 0.009 * Math.abs(p.drift), now, 0.064);
+    this.engine.gain.setTargetAtTime(
+      (p.gap ? 0.019 : 0.044) + 0.009 * Math.abs(p.drift),
+      now,
+      0.064,
+    );
 
     // Schedule against the audio clock; WebGL frame jitter never sets note onsets.
     this.scheduled = this.scheduled.filter((note) => note.at > now);

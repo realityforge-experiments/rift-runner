@@ -1,6 +1,12 @@
 import * as T from 'three';
-import { track, onRoad, newFrame, courseDistance } from './track.js';
-import { createCraft, updateCraft } from './craft.js';
+import {
+  track,
+  onRoad,
+  newFrame,
+  courseDistance,
+  flightSlope,
+} from './track.js';
+import { createCraft, updateCraft, cameraCoverage } from './craft.js';
 import { damp } from './race.js';
 const matrix = new T.Matrix4(),
   neg = new T.Vector3(),
@@ -154,6 +160,14 @@ export class Visuals {
         depthWrite: false,
       }),
     );
+    this.wakes.material.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <alphamap_fragment>',
+        '#include <alphamap_fragment>\ndiffuseColor.a *= ' +
+          cameraCoverage +
+          ';',
+      );
+    };
     this.wakes.frustumCulled = false;
     scene.add(this.wakes);
     this.reset(sim);
@@ -220,11 +234,11 @@ export class Visuals {
     }
     mesh.visible = true;
     mesh.userData.life = 0.47;
-    onRoad(r.frame, r.x, 0.95, mesh.position);
+    onRoad(r.frame, r.x, 0.95 + r.altitude, mesh.position);
     orient(mesh, r.frame);
   }
   burst(r, impact = true) {
-    const pt = onRoad(r.frame, r.x, 1.1);
+    const pt = onRoad(r.frame, r.x, 1.1 + r.altitude);
     const color = impact ? 0xff9863 : 0x68ffeb;
     for (let i = 0; i < (impact ? 28 : 15); i++)
       this.burstParticles.push({
@@ -251,12 +265,18 @@ export class Visuals {
       onRoad(
         fr,
         r.x,
-        0.93 + Math.sin(time * 4 + r.id * 1.6) * 0.055,
+        0.93 +
+          r.altitude +
+          Math.sin(time * 4 + r.id * 1.6) * 0.055 -
+          0.65 * r.landing * Math.sin(Math.PI * r.landing),
         g.position,
       );
       orient(g, fr);
       g.rotateY(-r.drift * 0.29 - r.steer * 0.06);
-      g.rotateZ(r.bank);
+      if (r.gap)
+        g.rotateX(Math.atan(flightSlope(r.gap, r.air) * r.lift) * 0.72);
+      const roll = r.roll * r.roll * (3 - 2 * r.roll);
+      g.rotateZ(r.bank - r.rollDirection * roll * Math.PI * 2);
       updateCraft(g, {
         time: time + r.id,
         thrust: grid ? 0.38 : Math.min(2, 0.27 + r.v / 98 + r.boost * 0.9),
@@ -267,6 +287,7 @@ export class Visuals {
             : r.flash * 0.8,
       });
       onRoad(fr, r.x, 0.065, sh.position);
+      sh.visible = !r.gap;
       orient(sh, fr);
     }
     this.trailClock += dt;
@@ -332,7 +353,7 @@ export class Visuals {
       m.visible = shot.acquiring <= 0;
       if (!m.visible) return;
       track.frame(shot.s, f);
-      onRoad(f, shot.x, 1.05, m.position);
+      onRoad(f, shot.x, 1.05 + shot.altitude, m.position);
       orient(m, f);
     });
     for (let i = sim.shots.length; i < this.shotMeshes.length; i++)
@@ -368,8 +389,13 @@ export class Visuals {
     // A single moving mount keeps the hull framed when the two ends of the
     // camera boom would otherwise sample different track banks at a crest.
     track.frame(p.s + 6, f);
+    tmp.copy(f.tangent);
+    if (p.gap)
+      tmp
+        .addScaledVector(fr.up, flightSlope(p.gap, p.air) * p.lift * 0.4)
+        .normalize();
     this.heading
-      .lerp(f.tangent, this.initial ? 1 : 1 - Math.exp(-dt * 13))
+      .lerp(tmp, this.initial ? 1 : 1 - Math.exp(-dt * 13))
       .normalize();
     this.bank = damp(
       this.bank,
@@ -377,12 +403,14 @@ export class Visuals {
       4,
       dt,
     );
+    // The unbanked track axle stays well-defined through both verticals.
     this.up
-      .set(0, 1, 0)
-      .addScaledVector(this.heading, -this.heading.y)
+      .copy(fr.right)
+      .applyAxisAngle(fr.tangent, -fr.bank)
+      .cross(this.heading)
       .normalize();
     this.up.applyAxisAngle(this.heading, this.bank);
-    onRoad(fr, this.scrollX, 0.93, this.eye);
+    onRoad(fr, this.scrollX, 0.93 + p.altitude, this.eye);
     this.eye
       .addScaledVector(this.heading, -dist)
       .addScaledVector(this.up, portrait ? 3.64 : 3.02)
@@ -393,7 +421,12 @@ export class Visuals {
     this.kick = Math.max(0, this.kick - dt * 2.2);
     this.eye.addScaledVector(fr.right, Math.sin(time * 71) * this.kick * 0.25);
     this.eye.y += Math.cos(time * 53) * this.kick * 0.15;
-    onRoad(fr, this.scrollX + (p.x - this.scrollX) * 0.5, 0.93, this.look);
+    onRoad(
+      fr,
+      this.scrollX + (p.x - this.scrollX) * 0.5,
+      0.93 + p.altitude,
+      this.look,
+    );
     this.look
       .addScaledVector(this.heading, 12.8 + v * 0.029)
       .addScaledVector(this.up, portrait ? 0.45 : 0.7);
@@ -404,7 +437,8 @@ export class Visuals {
       (portrait ? 68 : 57) +
       Math.min(v / 80, 1) * 6 +
       p.boost * 9 +
-      nowDrift * 2;
+      nowDrift * 2 +
+      Math.min(3.5, p.altitude * 0.26);
     this.fov = this.initial ? fov : damp(this.fov, fov, 4.4, dt);
     cam.fov = this.fov;
     cam.updateProjectionMatrix();

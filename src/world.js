@@ -3,17 +3,21 @@ import {
   track,
   onRoad,
   newFrame,
-  pickupSites,
+  pickupSlots,
+  jumps,
+  loop,
+  gapAt,
   pickupSpacing,
 } from './track.js';
 import { createScenery } from './scenery.js';
+import { createStuntGates } from './stunt-gates.js';
 import skyUrl from '../public/assets/choir-rift.webp';
 import cloudUrl from '../public/assets/cloud-sea.webp';
 
 const commonVertex = `varying vec2 vUv; varying float depth;
 void main(){vUv=uv; vec4 view=modelViewMatrix*vec4(position,1.);depth=-view.z;gl_Position=projectionMatrix*view;}`;
 const roadFrag = `varying vec2 vUv;varying float depth;
-uniform vec3 sites[${pickupSites.length}];
+uniform vec3 sites[${pickupSlots.length}];
 uniform float siteSpacing;
 float hash(vec2 v){return fract(sin(dot(v,vec2(127.1,311.7)))*43758.545);}
 float stroke(float v,float w){return 1.-smoothstep(w,w+fwidth(v),abs(v));}
@@ -47,17 +51,40 @@ col+=grid*vec3(.30,.30,.26);
 float finish=step(57.1,z)*step(z,58.3)*mod(floor((x+10.)*1.65)+floor((z-57.1)*1.66),2.);
 col=mix(col,vec3(.62,.63,.67),finish*.88);
 // Markings share the asphalt triangles, even where banking changes under a pad.
-int site=int(clamp(floor((z-sites[0].x)/siteSpacing+.5),0.,float(${pickupSites.length - 1})));
+int site=int(clamp(floor((z-sites[0].x)/siteSpacing+.5),0.,float(${pickupSlots.length - 1})));
 vec3 mark=sites[site];vec2 local=vec2(x-mark.y,z-mark.x);
 if(mark.z<.5){
   float bounds=(1.-smoothstep(1.75,1.9,abs(local.x)))*(1.-smoothstep(3.88,4.,abs(local.y)));
   float phase=fract((local.y+4.)*.43+abs(local.x)*.23);
   float arrow=smoothstep(.16,.22,phase)*(1.-smoothstep(.62,.68,phase));
   col=mix(col,vec3(.045,1.19,1.55),bounds*(.10+.90*arrow));
-}else{
+}else if(mark.z<2.5){
   float outline=stroke(abs(local.x)+abs(local.y)*.77-1.3,.055);
   vec3 color=mark.z<1.5?vec3(1.6,.07,.34):vec3(.03,1.2,.69);
   col+=color*outline*.78;
+}
+// Painted launch chevrons converge on the airborne gate's lane.
+${jumps
+  .map(
+    (j) => `{
+  float toLip=${j.start.toFixed(3)}-z;
+  if(toLip>=0.0 && toLip<52.0){
+    float xLane=x-(${j.lane.toFixed(3)});
+    float ink=stroke(mod(toLip-abs(xLane)*.36+3.,6.)-3.,.19);
+    float lane=(1.-smoothstep(1.55,1.75,abs(xLane)))*ink;
+    float hazard=step(7.5,ax)*step(.5,fract((toLip+x*.5)/4.));
+    float lip=1.-smoothstep(.30,.48,toLip);
+    col+=vec3(1.05,.32,1.5)*(lane*.94+hazard*.47+lip*.6)*min(1.,(52.-toLip)*.15);
+  }
+}`,
+  )
+  .join('')}
+float crown=z-${loop.crown.toFixed(3)}, conduit=x-${loop.lane.toFixed(2)};
+if(abs(crown)<48. && abs(conduit)<2.8){
+  float taper=(1.-smoothstep(36.,48.,abs(crown)));
+  float bars=stroke(mod(crown-abs(conduit)*.48+2.4,4.8)-2.4,.19);
+  float trim=stroke(abs(conduit)-2.45,.095);
+  col+=vec3(1.75,.89,.085)*(bars*.78+trim+.07)*taper;
 }
 col=mix(col,vec3(.21,.15,.29),smoothstep(96.,675.,depth)*.79);
 gl_FragColor=vec4(col,1.);
@@ -69,15 +96,19 @@ function ribbon(section, mat, step = 3) {
     idx = [],
     f = newFrame(),
     p = new T.Vector3();
-  for (let i = 0; i <= n; i++) {
-    const s = (i / n) * track.length;
+  const cuts = Array.from({ length: n + 1 }, (_, i) => (i * track.length) / n)
+    .concat(jumps.flatMap((j) => [j.start, j.end]))
+    .sort((a, b) => a - b);
+  for (let i = 0; i < cuts.length; i++) {
+    const s = cuts[i];
+    const deck = i + 1 < cuts.length && !gapAt((s + cuts[i + 1]) / 2);
     track.frame(s, f);
     for (let k = 0; k < section.length; k++) {
       const [x, h] = section[k];
       onRoad(f, x, h, p);
       v.push(p.x, p.y, p.z);
       uv.push(x, s);
-      if (i < n && k < section.length - 1) {
+      if (deck && k < section.length - 1) {
         const a = i * section.length + k,
           b = a + section.length;
         idx.push(a, a + 1, b, b, a + 1, b + 1);
@@ -102,12 +133,12 @@ function makeRoad(scene) {
       new T.ShaderMaterial({
         uniforms: {
           sites: {
-            value: pickupSites.map(
+            value: pickupSlots.map(
               (site) =>
                 new T.Vector3(
                   site.s,
                   site.x,
-                  site.type === 'pad' ? 0 : site.type === 'weapon' ? 1 : 2,
+                  ['pad', 'weapon', 'shield', 'empty'].indexOf(site.type),
                 ),
             ),
           },
@@ -243,6 +274,7 @@ export function makeWorld(scene) {
   scene.add(rim);
   makeRoad(scene);
   createScenery(scene, track);
+  createStuntGates(scene, track, jumps, loop);
   return sky;
 }
 
