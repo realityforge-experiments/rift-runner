@@ -142,9 +142,16 @@
         <div class="hud-label">LAP <span class="slashes"></span></div>
         <div class="lap-num"><b id="lap">01</b><span>/ 03</span></div>
         <div class="time" id="time">00:00.000</div>
+        <div id="lap-note"></div>
         <svg id="map" viewBox="0 0 160 98" aria-label="Circuit map"></svg>
       </section>
       <section class="hud lower-left" aria-label="Craft systems">
+        <div class="system-status">
+          <div id="threat" hidden>
+            <strong id="threat-name"></strong><span id="threat-action"></span>
+          </div>
+          <div id="notice" role="status"></div>
+        </div>
         <div class="weaponline">
           <div class="weapon-icon">
             <svg><use href="#i-weapon" /></svg>
@@ -162,6 +169,10 @@
         <div class="meter shield"><i id="shield-bar"></i></div>
       </section>
       <section class="hud lower-right" aria-label="Speed and boost">
+        <div id="technique" hidden>
+          <strong id="technique-name"></strong>
+          <div class="technique-meter"><i id="technique-fill"></i></div>
+        </div>
         <div class="speed"><b id="speed">000</b><span>KM/H</span></div>
         <div class="meter boost"><i id="boost-bar"></i></div>
         <div class="boost-label">
@@ -171,10 +182,9 @@
         </div>
       </section>
       <div id="lock" hidden aria-hidden="true">
-        <i></i><i></i><i></i><i></i>
+        <i></i><i></i><i></i><i></i><span id="lock-name"></span>
       </div>
       <div id="center-announce" role="status" aria-live="polite"></div>
-      <div id="notice" role="status"></div>
       <div id="launch">
         <button class="primary" id="start">
           <svg><use href="#i-play" /></svg> LAUNCH RACE <kbd>↵</kbd>

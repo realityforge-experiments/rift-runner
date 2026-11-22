@@ -1184,6 +1184,7 @@ export function createCraft(
   group.name = 'craft-' + kind;
   group.add(shell.clone(), lamps.clone(), jets, glow, shield);
   group.userData.engine = {
+    exhausts,
     jets: jets.material.uniforms,
     glow: glow.material.uniforms,
     shield,

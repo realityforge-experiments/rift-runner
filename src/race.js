@@ -1,4 +1,4 @@
-import { track, courseDistance, newFrame } from './track.js';
+import { track, courseDistance, newFrame, pickupSites } from './track.js';
 export const types = {
   interceptor: {
     name: 'Vex Interceptor',
@@ -51,6 +51,8 @@ const gridLanes = [-3.7, 3.8, -1.1, 5.0, -5.2, 2.3, -2.7];
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 export const damp = (a, b, rate, dt) =>
   a + (b - a) * (1 - Math.exp(-rate * dt));
+export const APEX_CHARGE = 0.42;
+export const APEX_WINDOW_END = 1.12;
 function driver(id, kind) {
   const you = id === 7;
   return {
@@ -66,6 +68,10 @@ function driver(id, kind) {
     bank: 0,
     drift: 0,
     slip: 0,
+    cornerTime: 0,
+    apexReady: false,
+    scraped: false,
+    launch: 0,
     energy: 75,
     hp: 100,
     ammo: 1,
@@ -109,38 +115,100 @@ export class Race {
     this.shots = [];
     this.done = false;
     this.boostLatch = false;
-    this.pickups = Array.from({ length: 32 }, (_, i) => ({
-      s: 84 + (i * (track.length - 40)) / 32,
-      x: [-3.3, 3.8, 0, -5, 3.2, 0, 5, -2.5][i % 8],
-      type: [
-        'pad',
-        'weapon',
-        'pad',
-        'shield',
-        'pad',
-        'weapon',
-        'shield',
-        'pad',
-      ][i % 8],
-      dead: 0,
-    }));
+    this.boostHeld = false;
+    this.wake = { source: null, charge: 0, hold: 0 };
+    this.spentBend = 0;
+    this.maneuvers = { apex: 0, slingshot: 0, evade: 0 };
+    this.pickups = pickupSites.map((site) => ({ ...site, dead: 0 }));
     this.racers.forEach((r) => track.frame(r.s, r.frame));
     this.ranking = [...this.racers];
+    this.locked = null;
+    this.locked = this.target(this.player);
   }
   emit(type, data = {}) {
     this.events.push({ type, ...data });
   }
+  updateWake(dt, input) {
+    const p = this.player,
+      wake = this.wake;
+    let nearest = 34,
+      source = null;
+    if (p.v > 32 && p.burn <= 0 && !input.brake && p.slow <= 0) {
+      for (const rival of this.racers) {
+        if (rival === p || rival.finish) continue;
+        const gap = courseDistance(rival.s, p.s);
+        if (
+          gap > 4.5 &&
+          gap < nearest &&
+          Math.abs(rival.x - p.x) < 1.6 + gap * 0.037
+        ) {
+          nearest = gap;
+          source = rival;
+        }
+      }
+    }
+    wake.source = source;
+    if (source && !input.boost) {
+      const wasReady = wake.charge === 1;
+      wake.charge = Math.min(1, wake.charge + dt * (1.18 - nearest * 0.01));
+      wake.hold = 2;
+      if (!wasReady && wake.charge === 1) this.emit('wakeReady', { r: p });
+    } else if (wake.charge === 1 && wake.hold > 0) {
+      wake.hold -= dt;
+    } else {
+      wake.charge = Math.max(0, wake.charge - dt * 1.6);
+    }
+    if (wake.charge === 1 && input.boost && !this.boostHeld) {
+      p.launch = p.burn = 1.25;
+      wake.charge = wake.hold = 0;
+      this.maneuvers.slingshot++;
+      this.emit('slingshot', { r: p });
+    }
+    this.boostHeld = input.boost;
+  }
+  updateDrift(dt, drifting, steering) {
+    const p = this.player;
+    if (p.frame.bend * this.spentBend < 0.0015) this.spentBend = 0;
+    if (drifting) {
+      p.slip = Math.min(2.5, p.slip + dt);
+      // Only the inside air-brake in a real bend charges the apex release.
+      if (p.frame.bend * steering > 0.0025 && !p.scraped && !this.spentBend)
+        p.cornerTime += dt;
+      else p.cornerTime = 0;
+      const ready = p.cornerTime >= APEX_CHARGE && p.slip <= APEX_WINDOW_END;
+      if (ready && !p.apexReady) this.emit('apexReady', { r: p });
+      p.apexReady = ready;
+      return;
+    }
+    if (p.slip > 0.39 && !p.scraped) {
+      if (p.apexReady) {
+        p.burn = Math.max(p.burn, 1.16);
+        p.energy = Math.min(100, p.energy + 9);
+        this.spentBend = Math.sign(p.frame.bend);
+        this.maneuvers.apex++;
+        this.emit('perfect', { r: p });
+      } else {
+        p.burn = Math.max(p.burn, 0.25 + Math.min(p.slip * 0.42, 0.95));
+        this.emit('drift', { r: p });
+      }
+    }
+    p.slip = p.cornerTime = 0;
+    p.apexReady = p.scraped = false;
+  }
   target(r) {
     let nearest,
-      range = 122;
+      range = 122,
+      heldRange = Infinity;
     for (const other of this.racers) {
       const gap = courseDistance(other.s, r.s);
-      if (other !== r && !other.finish && gap > 1 && gap < range) {
+      if (other === r || other.finish || gap <= 1 || gap >= 122) continue;
+      if (r === this.player && other === this.locked) heldRange = gap;
+      if (gap < range) {
         nearest = other;
         range = gap;
       }
     }
-    return nearest;
+    return heldRange <= range + 8 ? this.locked : nearest;
   }
   fire(r) {
     if (r.ammo <= 0 || r.cool > 0) return false;
@@ -155,6 +223,7 @@ export class Race {
         life: 1.65,
         v: r.v + 150,
         power,
+        acquiring: target === this.player ? 0.82 : 0,
       });
       this.emit('fire', { r });
       if (target === this.player) this.emit('incoming', { r: target });
@@ -200,12 +269,21 @@ export class Race {
     this.elapsed += dt;
     for (const p of this.pickups) p.dead = Math.max(0, p.dead - dt);
     const me = this.player;
+    this.updateWake(dt, input);
     for (const r of this.racers) {
       const type = types[r.kind],
         isPlayer = r === me,
         fr = r.frame,
         oldS = r.s;
-      for (const k of ['burn', 'slow', 'protect', 'flash', 'cool', 'collide'])
+      for (const k of [
+        'burn',
+        'launch',
+        'slow',
+        'protect',
+        'flash',
+        'cool',
+        'collide',
+      ])
         r[k] = Math.max(0, r[k] - dt);
       let steering,
         brake = false,
@@ -213,11 +291,12 @@ export class Race {
         boost = false;
       let desiredSpeed = type.speed;
       if (isPlayer) {
+        this.locked = this.target(r);
         steering = clamp(input.steer, -1, 1);
         brake = input.brake;
         drifting = input.drift && Math.abs(steering) > 0.12 && r.v > 24;
         if (!input.boost) this.boostLatch = false;
-        if (input.boost && r.energy > 4 && !this.boostLatch) {
+        if (input.boost && r.launch <= 0 && r.energy > 4 && !this.boostLatch) {
           boost = true;
           r.energy -= dt * 23;
           if (r.energy <= 4) this.boostLatch = true;
@@ -226,14 +305,7 @@ export class Race {
           100,
           r.energy + dt * (drifting ? 9 : boost ? 0 : 2.4),
         );
-        if (drifting) r.slip = Math.min(2.5, r.slip + dt);
-        else if (r.slip > 0) {
-          if (r.slip > 0.39) {
-            r.burn = Math.max(r.burn, 0.25 + Math.min(r.slip * 0.42, 0.95));
-            this.emit('drift', { r });
-          }
-          r.slip = 0;
-        }
+        this.updateDrift(dt, drifting, steering);
         if (input.fire) this.fire(r);
       } else {
         r.decision -= dt;
@@ -298,6 +370,7 @@ export class Race {
       if (brake) desiredSpeed *= 0.53;
       if (drifting) desiredSpeed *= 0.91;
       desiredSpeed += r.boost * 36 * type.drive - fr.tangent.y * 12;
+      if (r.launch > 0) desiredSpeed += 14 * type.drive;
       if (r.slow > 0) desiredSpeed *= 0.66;
       r.v = damp(
         r.v,
@@ -318,6 +391,10 @@ export class Race {
           r.hp = Math.max(5, r.hp - 5 / type.armor);
           r.vx = -Math.sign(r.x) * 5.5;
           r.collide = 0.68;
+          if (r.slip > 0) {
+            r.scraped = true;
+            r.apexReady = false;
+          }
           this.emit('rail', { r });
         }
       }
@@ -397,6 +474,27 @@ export class Race {
         this.emit('ram', { r: attacker, other });
       }
     for (const shot of this.shots) {
+      if (shot.acquiring > 0) {
+        // The seeker stays on the launch rail while the pilot has time to react.
+        shot.s = shot.from.s + 2.5;
+        shot.x = shot.from.x;
+        shot.acquiring = Math.max(0, shot.acquiring - dt);
+        const gap = courseDistance(shot.to.s, shot.from.s);
+        if (
+          gap < 1 ||
+          gap > 140 ||
+          (Math.abs(shot.to.drift) > 0.65 &&
+            Math.abs(shot.to.vx) > 8 &&
+            shot.to.slip > 0.2)
+        ) {
+          shot.life = 0;
+          if (gap >= 1 && gap <= 140) {
+            this.maneuvers.evade++;
+            this.emit('evade', { r: shot.to });
+          }
+        }
+        continue;
+      }
       shot.life -= dt;
       const old = shot.s;
       shot.s += shot.v * dt;
@@ -418,6 +516,12 @@ export class Race {
           shot.life = 0;
           this.emit('burst', { r: shot.to });
           if (shot.from === me) this.emit('strike', { r: shot.to });
+        } else if (gap < -3) {
+          if (shot.to === me) {
+            this.maneuvers.evade++;
+            this.emit('evade', { r: me });
+          }
+          shot.to = null;
         }
       }
     }

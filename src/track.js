@@ -43,8 +43,16 @@ const samples = Array.from({ length: count }, (_, i) => {
   const right = new THREE.Vector3().crossVectors(tangent, Y).normalize();
   const ahead = curve.getTangentAt(wrap(t + 5 / length, 1)),
     before = curve.getTangentAt(wrap(t - 5 / length, 1));
-  const bend = ahead.sub(before).dot(right) * 0.1,
-    bank = THREE.MathUtils.clamp(bend * 20, -0.48, 0.48);
+  const bend = ahead.sub(before).dot(right) * 0.1;
+  // Ease the bank over an approach and exit while retaining the local curvature
+  // for lateral forces. Spline knots can change curvature much faster than roll.
+  const exit = curve.getTangentAt(wrap(t + 22 / length, 1));
+  const entry = curve.getTangentAt(wrap(t - 22 / length, 1));
+  const bank = THREE.MathUtils.clamp(
+    exit.sub(entry).dot(right) * (20 / 44),
+    -0.48,
+    0.48,
+  );
   right.applyAxisAngle(tangent, bank);
   const up = new THREE.Vector3().crossVectors(right, tangent).normalize();
   return { p, tangent, right, up, bend, bank };
@@ -74,6 +82,23 @@ function frame(s, out = newFrame()) {
   return out;
 }
 export const track = { length, frame };
+export const pickupSpacing = (length - 40) / 32;
+const pickupLanes = [-3.3, 3.8, 0, -5, 3.2, 0, 5, -2.5];
+const pickupTypes = [
+  'pad',
+  'weapon',
+  'pad',
+  'shield',
+  'pad',
+  'weapon',
+  'shield',
+  'pad',
+];
+export const pickupSites = Array.from({ length: 32 }, (_, i) => ({
+  s: 84 + i * pickupSpacing,
+  x: pickupLanes[i % pickupLanes.length],
+  type: pickupTypes[i % pickupTypes.length],
+}));
 export function onRoad(f, x = 0, h = 0, out = new THREE.Vector3()) {
   return out.copy(f.p).addScaledVector(f.right, x).addScaledVector(f.up, h);
 }

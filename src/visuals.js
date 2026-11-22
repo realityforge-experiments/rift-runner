@@ -33,9 +33,6 @@ const decalPlane = new T.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
 const shadowMat = decalMaterial(
   `varying vec2 uv0;void main(){vec2 uv=(uv0-.5)*2.;float sh=1.-smoothstep(.25,1.,length(uv));float glow=exp(-7.*dot(uv-vec2(0.,-.62),uv-vec2(0.,-.62)));gl_FragColor=vec4(mix(vec3(.005,.007,.016),vec3(.01,.46,.55),glow*.83),sh*.72);}`,
 );
-const padMat = decalMaterial(
-  `varying vec2 uv0;void main(){vec2 uv=uv0; float v=fract(uv.y*3.5-abs(uv.x-.5)*.83);float a=smoothstep(.13,.19,v)*(1.-smoothstep(.65,.71,v));float edge=smoothstep(0.,.08,uv.x)*(1.-smoothstep(.92,1.,uv.x));gl_FragColor=vec4(.14,1.45,1.9,edge*(.13+.87*a));}`,
-);
 function token(type) {
   const g = new T.Group(),
     shield = type === 'shield',
@@ -44,27 +41,46 @@ function token(type) {
   const frame = new T.Mesh(new T.TorusGeometry(0.87, 0.055, 5, 4), mat);
   frame.rotation.z = Math.PI / 2;
   g.add(frame);
-  const center = new T.Mesh(
-    shield
-      ? new T.IcosahedronGeometry(0.38, 0)
-      : new T.OctahedronGeometry(0.47),
-    mat,
+  const glyph = new T.Shape();
+  const points = shield
+    ? [
+        [0, 0.52],
+        [0.38, 0.35],
+        [0.33, -0.08],
+        [0.2, -0.31],
+        [0, -0.49],
+        [-0.2, -0.31],
+        [-0.33, -0.08],
+        [-0.38, 0.35],
+      ]
+    : [
+        [0.12, 0.55],
+        [-0.4, -0.04],
+        [-0.09, -0.04],
+        [-0.19, -0.52],
+        [0.42, 0.13],
+        [0.1, 0.13],
+      ];
+  points.forEach(([x, y], i) => (i ? glyph.lineTo(x, y) : glyph.moveTo(x, y)));
+  glyph.closePath();
+  if (shield) {
+    const cutout = new T.Path();
+    [...points]
+      .reverse()
+      .forEach(([x, y], i) =>
+        i
+          ? cutout.lineTo(x * 0.62, y * 0.62)
+          : cutout.moveTo(x * 0.62, y * 0.62),
+      );
+    cutout.closePath();
+    glyph.holes.push(cutout);
+  }
+  g.add(
+    new T.Mesh(
+      new T.ExtrudeGeometry(glyph, { depth: 0.07, bevelEnabled: false }),
+      mat,
+    ),
   );
-  center.scale.set(0.73, 1.2, 0.73);
-  g.add(center);
-  const base = new T.Mesh(
-    decalPlane,
-    new T.MeshBasicMaterial({
-      color: col,
-      transparent: true,
-      opacity: 0.35,
-      depthWrite: false,
-      side: T.DoubleSide,
-    }),
-  );
-  base.scale.set(2, 1, 2);
-  base.position.y = -1.36;
-  g.add(base);
   return g;
 }
 const shotMat = new T.MeshBasicMaterial({
@@ -72,6 +88,9 @@ const shotMat = new T.MeshBasicMaterial({
   }),
   shotGeo = new T.SphereGeometry(1, 6, 4);
 const colorBurst = new T.Color();
+const chargedTrail = new T.Color(1.4, 1.65, 0.14);
+const towTrail = new T.Color(0.13, 1.42, 1.28);
+const trailTint = new T.Color();
 export class Visuals {
   constructor(scene, camera, sim) {
     this.scene = scene;
@@ -81,7 +100,7 @@ export class Visuals {
     this.kick = 0;
     this.initial = true;
     this.scrollX = 0;
-    this.aim = new T.Vector3();
+    this.heading = new T.Vector3();
     this.eye = new T.Vector3();
     this.look = new T.Vector3();
     this.up = new T.Vector3();
@@ -177,9 +196,8 @@ export class Visuals {
     this.trailClock = 0;
     if (!this.picks.length)
       this.picks = sim.pickups.map((p) => {
-        const obj =
-          p.type === 'pad' ? new T.Mesh(decalPlane, padMat) : token(p.type);
-        if (p.type === 'pad') obj.scale.set(3.8, 1, 8);
+        if (p.type === 'pad') return null;
+        const obj = token(p.type);
         this.scene.add(obj);
         return obj;
       });
@@ -261,15 +279,17 @@ export class Visuals {
       if (grid || r.v < 6) continue;
       g.updateMatrixWorld();
       if (sample || !hist.length) {
-        const rx =
-          r.kind === 'speeder' ? 1.07 : r.kind === 'tank' ? 1.46 : 1.33;
         const nodes =
           hist.length === 16 ? hist.pop() : [new T.Vector3(), new T.Vector3()];
-        nodes[0].set(-rx, -0.07, 2.48).applyMatrix4(g.matrixWorld);
-        nodes[1].set(rx, -0.07, 2.48).applyMatrix4(g.matrixWorld);
         hist.unshift(nodes);
       }
-      const col = this.wakeColors[r.id];
+      for (let side = 0; side < 2; side++)
+        hist[0][side]
+          .fromArray(g.userData.engine.exhausts[side])
+          .applyMatrix4(g.matrixWorld);
+      const col = trailTint.copy(this.wakeColors[r.id]);
+      if (r === sim.wake.source) col.lerp(towTrail, 0.8);
+      if (r === p && (p.apexReady || p.launch > 0)) col.copy(chargedTrail);
       for (let i = 0; i < hist.length - 1; i++)
         for (let side = 0; side < 2; side++) {
           for (const [offset, e] of wakeVertices) {
@@ -291,19 +311,15 @@ export class Visuals {
     this.wakes.geometry.attributes.position.needsUpdate = true;
     this.wakes.geometry.attributes.color.needsUpdate = true;
     sim.pickups.forEach((pick, i) => {
-      const obj = this.picks[i],
-        ahead = courseDistance(pick.s, p.s);
+      const obj = this.picks[i];
+      if (!obj) return;
+      const ahead = courseDistance(pick.s, p.s);
       obj.visible = pick.dead <= 0 && ahead > -50 && ahead < 340;
       if (!obj.visible) return;
       track.frame(pick.s, f);
       orient(obj, f);
-      onRoad(
-        f,
-        pick.x,
-        pick.type === 'pad' ? 0.045 : 1.5 + 0.14 * Math.sin(time * 3 + i),
-        obj.position,
-      );
-      if (pick.type !== 'pad') obj.rotateY(Math.sin(time * 2.5 + i) * 0.6);
+      onRoad(f, pick.x, 1.5 + 0.14 * Math.sin(time * 3 + i), obj.position);
+      obj.rotateY(Math.sin(time * 2.5 + i) * 0.32);
     });
     sim.shots.forEach((shot, i) => {
       if (!this.shotMeshes[i]) {
@@ -313,7 +329,8 @@ export class Visuals {
         this.shotMeshes.push(m);
       }
       const m = this.shotMeshes[i];
-      m.visible = true;
+      m.visible = shot.acquiring <= 0;
+      if (!m.visible) return;
       track.frame(shot.s, f);
       onRoad(f, shot.x, 1.05, m.position);
       orient(m, f);
@@ -346,27 +363,43 @@ export class Visuals {
     }
     const portrait = cam.aspect < 0.95,
       fr = p.frame;
-    const lag = grid ? 0 : 1;
     this.scrollX = damp(this.scrollX, p.x, 7.9, dt);
     const dist = (portrait ? 12.5 : 10.15) + p.boost * 1.15 + nowDrift * 0.5;
-    track.frame(p.s - dist, f);
-    onRoad(
-      f,
-      this.scrollX + (grid ? 0.58 : 0),
-      portrait ? 4.55 : 3.95,
-      this.eye,
+    // A single moving mount keeps the hull framed when the two ends of the
+    // camera boom would otherwise sample different track banks at a crest.
+    track.frame(p.s + 6, f);
+    this.heading
+      .lerp(f.tangent, this.initial ? 1 : 1 - Math.exp(-dt * 13))
+      .normalize();
+    this.bank = damp(
+      this.bank,
+      fr.bank * 0.6 + p.bank * (grid ? 0 : 0.31),
+      4,
+      dt,
     );
+    this.up
+      .set(0, 1, 0)
+      .addScaledVector(this.heading, -this.heading.y)
+      .normalize();
+    this.up.applyAxisAngle(this.heading, this.bank);
+    onRoad(fr, this.scrollX, 0.93, this.eye);
+    this.eye
+      .addScaledVector(this.heading, -dist)
+      .addScaledVector(this.up, portrait ? 3.64 : 3.02)
+      .addScaledVector(fr.right, grid ? 0.58 : 0);
+    track.frame(p.s - dist, f);
+    const clearance = tmp.subVectors(this.eye, f.p).dot(f.up);
+    if (clearance < 2.15) this.eye.addScaledVector(f.up, 2.15 - clearance);
     this.kick = Math.max(0, this.kick - dt * 2.2);
     this.eye.addScaledVector(fr.right, Math.sin(time * 71) * this.kick * 0.25);
     this.eye.y += Math.cos(time * 53) * this.kick * 0.15;
-    track.frame(p.s + 12.8 + v * 0.029, f);
-    onRoad(f, p.x * 0.71, portrait ? 1.38 : 1.63, this.look);
+    onRoad(fr, this.scrollX + (p.x - this.scrollX) * 0.5, 0.93, this.look);
+    this.look
+      .addScaledVector(this.heading, 12.8 + v * 0.029)
+      .addScaledVector(this.up, portrait ? 0.45 : 0.7);
     cam.position.copy(this.eye);
-    this.aim.copy(this.look);
-    this.bank = damp(this.bank, fr.bank * 0.6 + p.bank * 0.31 * lag, 4, dt);
-    this.up.set(0, 1, 0).applyAxisAngle(fr.tangent, this.bank);
     cam.up.copy(this.up);
-    cam.lookAt(this.aim);
+    cam.lookAt(this.look);
     const fov =
       (portrait ? 68 : 57) +
       Math.min(v / 80, 1) * 6 +

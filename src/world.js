@@ -1,5 +1,11 @@
 import * as T from 'three';
-import { track, onRoad, newFrame } from './track.js';
+import {
+  track,
+  onRoad,
+  newFrame,
+  pickupSites,
+  pickupSpacing,
+} from './track.js';
 import { createScenery } from './scenery.js';
 import skyUrl from '../public/assets/choir-rift.webp';
 import cloudUrl from '../public/assets/cloud-sea.webp';
@@ -7,6 +13,8 @@ import cloudUrl from '../public/assets/cloud-sea.webp';
 const commonVertex = `varying vec2 vUv; varying float depth;
 void main(){vUv=uv; vec4 view=modelViewMatrix*vec4(position,1.);depth=-view.z;gl_Position=projectionMatrix*view;}`;
 const roadFrag = `varying vec2 vUv;varying float depth;
+uniform vec3 sites[${pickupSites.length}];
+uniform float siteSpacing;
 float hash(vec2 v){return fract(sin(dot(v,vec2(127.1,311.7)))*43758.545);}
 float stroke(float v,float w){return 1.-smoothstep(w,w+fwidth(v),abs(v));}
 float band(float v,float period,float w){return stroke((fract(v/period+.5)-.5)*period,w);}
@@ -38,6 +46,19 @@ float grid=step(24.,z)*step(z,55.)*stroke(abs(mod(x+1.7,5.)-2.5)-.9,.04)*step(.7
 col+=grid*vec3(.30,.30,.26);
 float finish=step(57.1,z)*step(z,58.3)*mod(floor((x+10.)*1.65)+floor((z-57.1)*1.66),2.);
 col=mix(col,vec3(.62,.63,.67),finish*.88);
+// Markings share the asphalt triangles, even where banking changes under a pad.
+int site=int(clamp(floor((z-sites[0].x)/siteSpacing+.5),0.,float(${pickupSites.length - 1})));
+vec3 mark=sites[site];vec2 local=vec2(x-mark.y,z-mark.x);
+if(mark.z<.5){
+  float bounds=(1.-smoothstep(1.75,1.9,abs(local.x)))*(1.-smoothstep(3.88,4.,abs(local.y)));
+  float phase=fract((local.y+4.)*.43+abs(local.x)*.23);
+  float arrow=smoothstep(.16,.22,phase)*(1.-smoothstep(.62,.68,phase));
+  col=mix(col,vec3(.045,1.19,1.55),bounds*(.10+.90*arrow));
+}else{
+  float outline=stroke(abs(local.x)+abs(local.y)*.77-1.3,.055);
+  vec3 color=mark.z<1.5?vec3(1.6,.07,.34):vec3(.03,1.2,.69);
+  col+=color*outline*.78;
+}
 col=mix(col,vec3(.21,.15,.29),smoothstep(96.,675.,depth)*.79);
 gl_FragColor=vec4(col,1.);
 }`;
@@ -79,6 +100,19 @@ function makeRoad(scene) {
         [10, 0],
       ],
       new T.ShaderMaterial({
+        uniforms: {
+          sites: {
+            value: pickupSites.map(
+              (site) =>
+                new T.Vector3(
+                  site.s,
+                  site.x,
+                  site.type === 'pad' ? 0 : site.type === 'weapon' ? 1 : 2,
+                ),
+            ),
+          },
+          siteSpacing: { value: pickupSpacing },
+        },
         vertexShader: commonVertex,
         fragmentShader: roadFrag,
         side: T.DoubleSide,

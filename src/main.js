@@ -1,7 +1,7 @@
 import './style.css';
 import * as T from 'three';
 import { track, wrap } from './track.js';
-import { Race, types, formatTime } from './race.js';
+import { Race, types, formatTime, APEX_CHARGE } from './race.js';
 import { makeRenderer, makeWorld } from './world.js';
 import { Visuals } from './visuals.js';
 import { Synth } from './sound.js';
@@ -48,6 +48,12 @@ function run() {
     hudSig = '',
     announceUntil = 0,
     noticeUntil = 0,
+    evadedUntil = 0,
+    splitUntil = 0,
+    rewardUntil = 0,
+    rewardName = '',
+    lockCandidate = null,
+    lockAge = 0,
     flash = 0,
     prevBoost = false,
     badTime = 0,
@@ -70,6 +76,7 @@ function run() {
         finish: 'FINISHED',
       }[s] || 'ON GRID';
     document.querySelector('.live i').classList.toggle('racing', s === 'race');
+    sound.update(s, race, track.length);
   }
   function audioUI() {
     const b = $('sound');
@@ -102,13 +109,16 @@ function run() {
     fireQueued = false;
     race.reset(kind);
     visual.reset(race);
+    sound.resetRace();
     acc = 0;
     time = 0;
     uiAt = -1;
     hudSig = '';
     flash = 0;
     prevBoost = false;
-    announceUntil = noticeUntil = 0;
+    announceUntil = noticeUntil = evadedUntil = splitUntil = rewardUntil = 0;
+    lockCandidate = null;
+    lockAge = 0;
     $('notice').textContent = '';
     $('center-announce').textContent = '';
     $('hit').style.opacity = '0';
@@ -122,8 +132,14 @@ function run() {
     announceUntil = time + d;
   }
   function notify(s, d = 1.05) {
+    if (time < noticeUntil) return;
     $('notice').textContent = s;
-    noticeUntil = time + d;
+    noticeUntil = time + Math.max(0.95, d);
+  }
+  function reward(name, effect) {
+    rewardName = name;
+    rewardUntil = time + 1.05;
+    sound.effect(effect);
   }
   function raceEvents() {
     const me = race.player;
@@ -137,28 +153,40 @@ function run() {
       if (e.r !== me && !(e.type === 'ram' && e.other === me)) continue;
       if (e.type === 'pickup') {
         const word = {
-          weapon: 'ARC MISSILE LOADED',
+          weapon: 'WEAPON CHARGED',
           shield: 'SHIELD FIELD',
           pad: 'BOOST PAD',
         }[e.p.type];
-        notify(word, 0.8);
-        sound.effect(e.p.type === 'pad' ? 'boost' : 'pickup');
+        if (e.p.type === 'pad') reward(word, 'boost');
+        else {
+          notify(word);
+          sound.effect('pickup');
+        }
         visual.burst(me, false);
       }
       if (e.type === 'lap') {
-        announce(e.r.lap === 3 ? 'FINAL LAP' : 'LAP 02', 1.3);
+        splitUntil = time + 2.8;
         sound.effect('lap');
       }
       if (e.type === 'drift') {
-        notify('DRIFT BOOST');
-        sound.effect('drift');
+        reward('DRIFT BOOST', 'drift');
+      }
+      if (e.type === 'perfect') reward('APEX BOOST', 'perfect');
+      if (e.type === 'slingshot') reward('SLINGSHOT', 'draft');
+      if (e.type === 'apexReady' || e.type === 'wakeReady') {
+        rewardUntil = 0;
+        sound.effect('charge');
+      }
+      if (e.type === 'evade') {
+        evadedUntil = time + 1.15;
+        sound.effect('pickup');
       }
       if (e.type === 'pulse') {
         notify('ION PULSE', 0.8);
         sound.effect('boost');
       }
       if (e.type === 'incoming') {
-        notify('MISSILE INBOUND', 0.65);
+        sound.effect('incoming');
       }
       if (e.type === 'fire') {
         notify('MISSILE AWAY', 0.7);
@@ -232,6 +260,36 @@ function run() {
       )
       .join('');
   const dots = race.racers.map((r) => $('dot-' + r.id));
+  function updateTechnique(p) {
+    let label = '',
+      fill = 0,
+      ready = false;
+    if (time < rewardUntil) {
+      label = rewardName;
+      fill = 1;
+      ready = true;
+    } else if (p.apexReady) {
+      label = 'RELEASE DRIFT';
+      fill = 1;
+      ready = true;
+    } else if (race.wake.charge === 1) {
+      label = 'BOOST TO SLINGSHOT';
+      fill = 1;
+      ready = true;
+    } else if (p.slip > 0.12 && !p.scraped) {
+      label = p.cornerTime > 0 ? 'APEX CHARGE' : 'DRIFT';
+      fill = Math.min(1, (p.cornerTime || p.slip) / APEX_CHARGE);
+    } else if (race.wake.charge > 0.14) {
+      label = 'SLIPSTREAM';
+      fill = race.wake.charge;
+    }
+    const box = $('technique');
+    box.hidden = !label || state !== 'race';
+    if (box.hidden) return;
+    box.classList.toggle('ready', ready);
+    $('technique-name').textContent = label;
+    $('technique-fill').style.transform = 'scaleX(' + fill + ')';
+  }
   function updateHUD() {
     const p = race.player,
       rank = race.ranking.indexOf(p) + 1;
@@ -243,6 +301,22 @@ function run() {
     $('boost-bar').style.transform = 'scaleX(' + p.energy / 100 + ')';
     $('shield-value').textContent = Math.round(p.hp) + '%';
     $('shield-bar').style.transform = 'scaleX(' + p.hp / 100 + ')';
+    updateTechnique(p);
+    const incoming = race.shots.find((shot) => shot.to === p && shot.life > 0);
+    const evaded = !incoming && time < evadedUntil;
+    $('threat').hidden = (!incoming && !evaded) || state !== 'race';
+    $('threat').classList.toggle('evaded', evaded);
+    $('threat-name').textContent = evaded ? 'MISSILE EVADED' : incoming?.acquiring ? 'MISSILE LOCK' : 'MISSILE INBOUND';
+    $('threat-action').textContent = evaded ? '' : incoming?.acquiring ? 'DRIFT TO BREAK' : 'MOVE OFF LINE';
+    const remaining = Math.max(0, (58 + 3 * track.length - p.s) * 2.5);
+    $('lap-note').textContent =
+      splitUntil > time
+        ? (p.lap === 3 ? 'FINAL LAP' : 'LAP SPLIT') +
+          ' · ' +
+          formatTime(race.laps.at(-1))
+        : p.lap === 3 && remaining < 1500
+          ? Math.ceil(remaining / 10) * 10 + ' M TO FINISH'
+          : '';
     const target = p.ammo ? race.target(p) : null;
     $('weapon').textContent = p.ammo
       ? (target ? 'ARC MISSILE' : 'ION PULSE') +
@@ -296,12 +370,11 @@ function run() {
     $('overlay').hidden = false;
     $('overlay').className = type;
     keys.clear();
-    sound.update(false, 0, 0, 0);
     const c = $('panel-content');
     $('close').hidden = type === 'finish';
     if (type === 'help') {
       c.innerHTML =
-        '<h2 id="panel-title">Flight controls</h2><p>Thrust is automatic. Hold an air-brake into a turn, then release it for a burst of speed.</p>' +
+        '<h2 id="panel-title">Flight controls</h2><p>Thrust is automatic. Drift into a bend and release on the gold cue for an apex boost. Tuck behind a rival until the slipstream fills, then boost to slingshot past.</p>' +
         [
           ['Steer', 'A / D or ← / →'],
           ['Drift', 'Shift + steer'],
@@ -319,7 +392,7 @@ function run() {
               '</kbd></div>',
           )
           .join('') +
-        '<p>Blue chevrons boost. Green diamonds shield. Pink diamonds arm a homing missile, or a close-range ion pulse when there’s no target ahead.</p><button id="back-btn" class="primary">BACK TO CIRCUIT</button>';
+        '<p>Blue chevrons boost. Green pickups shield. Pink pickups arm a missile, or a close-range pulse with no target ahead. A sharp drift can break an incoming missile lock.</p><button id="back-btn" class="primary">BACK TO CIRCUIT</button>';
       $('back-btn').onclick = () => close();
     } else if (type === 'pause') {
       c.innerHTML =
@@ -392,6 +465,11 @@ function run() {
               '</b></div>',
           )
           .join('') +
+        '<div class="result-row"><span>Apex boosts / slingshots</span><b>' +
+        race.maneuvers.apex +
+        ' / ' +
+        race.maneuvers.slingshot +
+        '</b></div>' +
         '<button class="primary" id="again">RACE AGAIN</button><button class="menu-btn" id="change-finish">Change craft</button>';
       $('again').onclick = () => {
         close(false);
@@ -588,7 +666,12 @@ function run() {
         acc -= 1 / 120;
       }
       raceEvents();
-      if (input.boost && !prevBoost && race.player.energy > 4)
+      if (
+        input.boost &&
+        !prevBoost &&
+        race.player.energy > 4 &&
+        race.player.launch <= 0
+      )
         sound.effect('boost');
       prevBoost = input.boost;
     }
@@ -603,11 +686,16 @@ function run() {
     flash = Math.max(0, flash - dt * 1.2);
     $('hit').style.opacity = String(flash);
     const p = race.player;
-    sound.update(state === 'race', p.v, p.boost, Math.abs(p.drift));
+    sound.update(state, race, track.length);
     visual.update(race, dt, time, state, sky);
     screen.draw(scene, camera, p.v / 135 + p.boost * 1.4);
     const target = state === 'race' && p.ammo > 0 ? race.target(p) : null;
     const lock = $('lock');
+    if (lockCandidate !== target) {
+      lockCandidate = target;
+      lockAge = 0;
+      $('lock-name').textContent = target ? target.name : '';
+    }
     lock.hidden = true;
     if (target) {
       lockPoint.copy(visual.ships[target.id].position).project(camera);
@@ -617,19 +705,25 @@ function run() {
         Math.abs(lockPoint.x) < 0.93 &&
         Math.abs(lockPoint.y) < 0.83
       ) {
-        lock.hidden = false;
-        lock.style.left = 50 + 50 * lockPoint.x + '%';
-        lock.style.top = 50 - 50 * lockPoint.y + '%';
-        const size = Math.min(
-          70,
-          Math.max(
-            17,
-            (innerHeight * 2.25) /
-              camera.position.distanceTo(visual.ships[target.id].position),
-          ),
-        );
-        lock.style.width = size + 'px';
-        lock.style.height = size * 0.6 + 'px';
+        lockAge += dt;
+        if (lockAge >= 0.18) {
+          lock.hidden = false;
+          lock.style.opacity = Math.min(1, (lockAge - 0.18) / 0.12);
+          lock.style.left = 50 + 50 * lockPoint.x + '%';
+          lock.style.top = 50 - 50 * lockPoint.y + '%';
+          const size = Math.min(
+            70,
+            Math.max(
+              17,
+              (innerHeight * 2.25) /
+                camera.position.distanceTo(visual.ships[target.id].position),
+            ),
+          );
+          lock.style.width = size + 'px';
+          lock.style.height = size * 0.6 + 'px';
+        }
+      } else {
+        lockAge = 0;
       }
     }
     if (time - uiAt > 0.045) {
