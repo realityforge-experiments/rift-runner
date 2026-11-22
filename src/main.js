@@ -518,8 +518,16 @@ function run() {
     b.addEventListener('pointerup', release);
     b.addEventListener('pointercancel', release);
   });
+  let padIndex = null;
+  window.addEventListener('gamepadconnected', (e) => {
+    padIndex = e.gamepad.index;
+  });
+  window.addEventListener('gamepaddisconnected', (e) => {
+    if (e.gamepad.index === padIndex) padIndex = null;
+  });
   function readInput() {
-    const gamepad = navigator.getGamepads?.()?.[0],
+    const gamepad =
+        padIndex === null ? null : navigator.getGamepads()[padIndex],
       axis = gamepad?.axes[0] || 0,
       buttons = gamepad?.buttons || [];
     const startBtn = !!buttons[9]?.pressed;
