@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover"
+    />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 48 48%27%3E%3Crect width=%2748%27 height=%2748%27 rx=%278%27 fill=%27%2312111a%27/%3E%3Cpath fill=%27%23dfff41%27 d=%27M5 36 19 10h21l-4 7H23L13 36zm13 0 8-15h16l-4 7h-8l-4 8z%27/%3E%3C/svg%3E"
+    />
+    <meta name="theme-color" content="#0e0c18" />
+    <meta
+      name="description"
+      content="Pilot an anti-gravity combat craft through the Choir Rift. A high-speed arcade racing game."
+    />
+    <title>Rift Runner — Choir Rift GP</title>
+  </head>
+  <body data-state="grid">
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      style="display: none"
+      aria-hidden="true"
+    >
+      <symbol id="i-sound" viewBox="0 0 24 24">
+        <path d="M3 9h4l5-4v14l-5-4H3zM16 8c2 2 2 6 0 8m3-11c4 4 4 10 0 14" />
+      </symbol>
+      <symbol id="i-muted" viewBox="0 0 24 24">
+        <path d="M3 9h4l5-4v14l-5-4H3zM16 9l6 6m0-6-6 6" />
+      </symbol>
+      <symbol id="i-pause" viewBox="0 0 24 24">
+        <path d="M8 5v14M16 5v14" stroke-width="3.5" />
+      </symbol>
+      <symbol id="i-help" viewBox="0 0 24 24">
+        <path d="M3 6.5h18v12H3zM6 10h1m3 0h1m3 0h1m3 0h.5M6 14h1m3 0h7" />
+      </symbol>
+      <symbol id="i-full" viewBox="0 0 24 24">
+        <path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5" />
+      </symbol>
+      <symbol id="i-bolt" viewBox="0 0 24 24">
+        <path
+          d="M13 2 4 14h7l-1 8L21 9h-8z"
+          fill="currentColor"
+          stroke="none"
+        />
+      </symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24">
+        <path
+          d="m12 2 8.5 4v6.5c0 3.3-4.3 7.7-8.5 9.5-4.2-1.8-8.5-6.2-8.5-9.5V6z"
+        />
+        <path d="m7.7 11.8 3 3.2 6-6" />
+      </symbol>
+      <symbol id="i-weapon" viewBox="0 0 24 24">
+        <path
+          d="m3 17 6-2 7-10 5-2-1 6-9 8-8 3zM6 11l5-4 3 .5m-1 9 .5 3-4 3m7-15 1.8 1.7"
+        />
+      </symbol>
+      <symbol id="i-ship" viewBox="0 0 24 24">
+        <path d="m12 2 3 9 5 7-6-2-2 5-2-5-6 2 5-7z" />
+      </symbol>
+      <symbol id="i-flag" viewBox="0 0 24 24">
+        <path d="M5 21V4m1 1c5-4 7 4 14-1v10c-7 5-9-4-14 0" />
+      </symbol>
+      <symbol id="i-play" viewBox="0 0 24 24">
+        <path d="m7 4 13 8-13 8z" fill="currentColor" stroke="none" />
+      </symbol>
+      <symbol id="i-left" viewBox="0 0 24 24">
+        <path d="m15 5-7 7 7 7" />
+      </symbol>
+      <symbol id="i-right" viewBox="0 0 24 24">
+        <path d="m9 5 7 7-7 7" />
+      </symbol>
+      <symbol id="i-close" viewBox="0 0 24 24">
+        <path d="m6 6 12 12M18 6 6 18" />
+      </symbol>
+    </svg>
+    <main id="arena" aria-label="Rift Runner racing game">
+      <canvas
+        id="game"
+        aria-label="Three-dimensional view of the Choir Rift circuit"
+      ></canvas>
+      <div class="vignette"></div>
+      <div id="hit"></div>
+      <header>
+        <div class="brand">
+          <svg class="brand-mark" viewBox="0 0 59 38" aria-hidden="true">
+            <path
+              fill="currentColor"
+              d="M1 36 19 3h22l-4 7H24L10 36zm16 0 11-21h21l-4 7H33l-8 14zm17 0 6-10h12l-6 10z"
+            />
+          </svg>
+          <h1>RIFT<span>RUNNER</span></h1>
+        </div>
+        <span class="head-rule"></span>
+        <div class="event"><span class="status-light"></span> ARCADE GP</div>
+        <div class="header-right">
+          <div class="venue">
+            <strong>CHOIR RIFT</strong><small>VESPER SYSTEM</small>
+          </div>
+          <span class="head-rule"></span
+          ><button
+            id="help"
+            class="icon-btn"
+            aria-label="Flight controls"
+            title="Flight controls (H)"
+          >
+            <svg><use href="#i-help" /></svg></button
+          ><button
+            id="sound"
+            class="icon-btn"
+            aria-label="Mute audio"
+            title="Toggle audio (M)"
+          >
+            <svg><use href="#i-sound" /></svg></button
+          ><button
+            id="full"
+            class="icon-btn"
+            aria-label="Enter fullscreen"
+            title="Fullscreen"
+          >
+            <svg><use href="#i-full" /></svg></button
+          ><button
+            id="pause"
+            class="icon-btn pause"
+            aria-label="Pause race"
+            title="Pause race (Esc)"
+            disabled
+          >
+            <svg><use href="#i-pause" /></svg>
+          </button>
+        </div>
+      </header>
+      <section class="hud upper-left" aria-label="Race standings">
+        <div class="hud-label accent">
+          <span class="slashes"></span> POSITION
+        </div>
+        <div class="pos-num"><b id="position">08</b><span>/ 08</span></div>
+        <div class="standings" id="standings"></div>
+      </section>
+      <section class="hud upper-right" aria-label="Lap and race time">
+        <div class="hud-label">LAP <span class="slashes"></span></div>
+        <div class="lap-num"><b id="lap">01</b><span>/ 03</span></div>
+        <div class="time" id="time">00:00.000</div>
+        <svg id="map" viewBox="0 0 160 98" aria-label="Circuit map"></svg>
+      </section>
+      <section class="hud lower-left" aria-label="Craft systems">
+        <div class="weaponline">
+          <div class="weapon-icon">
+            <svg><use href="#i-weapon" /></svg>
+          </div>
+          <div>
+            <div class="hud-label">WEAPON SYSTEM</div>
+            <strong id="weapon">ARC MISSILE</strong>
+          </div>
+          <kbd>F</kbd>
+        </div>
+        <div class="shield-label">
+          <svg><use href="#i-shield" /></svg><span>SHIELD</span
+          ><b id="shield-value">100%</b>
+        </div>
+        <div class="meter shield"><i id="shield-bar"></i></div>
+      </section>
+      <section class="hud lower-right" aria-label="Speed and boost">
+        <div class="speed"><b id="speed">000</b><span>KM/H</span></div>
+        <div class="meter boost"><i id="boost-bar"></i></div>
+        <div class="boost-label">
+          <span
+            ><svg><use href="#i-bolt" /></svg> BOOST</span
+          ><b id="boost-value">75%</b>
+        </div>
+      </section>
+      <div id="lock" hidden aria-hidden="true">
+        <i></i><i></i><i></i><i></i>
+      </div>
+      <div id="center-announce" role="status" aria-live="polite"></div>
+      <div id="notice" role="status"></div>
+      <div id="launch">
+        <button class="primary" id="start">
+          <svg><use href="#i-play" /></svg> LAUNCH RACE <kbd>↵</kbd>
+        </button>
+      </div>
+      <div id="touch" aria-label="Touch flight controls">
+        <div>
+          <button data-key="ArrowLeft" aria-label="Steer left">‹</button
+          ><button data-key="ArrowRight" aria-label="Steer right">›</button>
+        </div>
+        <div>
+          <button data-key="ShiftLeft">Drift</button
+          ><button data-key="KeyF">Fire</button
+          ><button data-key="Space">Boost</button>
+        </div>
+      </div>
+      <footer>
+        <button class="craft-switch" id="hangar" title="Choose craft">
+          <svg><use href="#i-ship" /></svg
+          ><span id="craft-name">VEX INTERCEPTOR</span
+          ><span class="switch-text">CHANGE</span>
+        </button>
+        <div class="foot-controls">
+          <span><kbd>A</kbd><kbd>D</kbd> Steer</span
+          ><span><kbd>SHIFT</kbd> Drift</span><span><kbd>SPACE</kbd> Boost</span
+          ><span><kbd>F</kbd> Fire</span>
+        </div>
+        <div class="live"><i></i><span id="race-status">ON GRID</span></div>
+      </footer>
+      <div id="overlay" hidden>
+        <section
+          id="panel"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="panel-title"
+        >
+          <button id="close" class="icon-btn close" aria-label="Close menu">
+            <svg><use href="#i-close" /></svg>
+          </button>
+          <div id="panel-content"></div>
+        </section>
+      </div>
+    </main>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
