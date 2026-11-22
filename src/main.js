@@ -374,7 +374,7 @@ function run() {
     $('close').hidden = type === 'finish';
     if (type === 'help') {
       c.innerHTML =
-        '<h2 id="panel-title">Flight controls</h2><p>Thrust is automatic. Drift into a bend and release on the gold cue for an apex boost. Tuck behind a rival until the slipstream fills, then boost to slingshot past.</p>' +
+        '<h2 id="panel-title">Flight controls</h2><p>Thrust is automatic. Drift into a bend. When RELEASE DRIFT lights up, let go for an apex boost. Tuck behind a rival until the slipstream fills, then boost to slingshot past.</p>' +
         [
           ['Steer', 'A / D or ← / →'],
           ['Drift', 'Shift + steer'],
